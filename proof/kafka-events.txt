@@ -1,0 +1,27 @@
+Real messages read directly off the `website-events` Kafka topic with a raw
+KafkaConsumer (broker 172.31.80.88:9092) — not hand-edited or synthesized.
+
+WebsiteCreated: published by the Flask app itself (app/app.py, at import
+time) on every pod start — fires twice per pod because gunicorn runs 2
+worker processes, each importing the module once.
+
+DeploymentSucceeded / DeploymentRolledBack: published by the CI/CD pipeline
+(kafka/producer.py, called from .github/workflows/deploy.yml) after each
+tenant's Helm deploy.
+
+--- Successful deploy run (commit 73adc73) ---
+{"eventType": "WebsiteCreated", "tenant": "user2", "version": "73adc73", "pod": "user2-website-55959f4f4d-49w29", "timestamp": "2026-12-06T18:08:56.072585+00:00"}
+{"eventType": "DeploymentSucceeded", "tenant": "user2", "version": "73adc73", "timestamp": "2026-12-06T18:09:03.165717+00:00", "source": "ci-cd-pipeline"}
+{"eventType": "WebsiteCreated", "tenant": "user1", "version": "73adc73", "pod": "user1-website-7bc78cb6d7-64jcn", "timestamp": "2026-12-06T18:09:11.165391+00:00"}
+{"eventType": "DeploymentSucceeded", "tenant": "user1", "version": "73adc73", "timestamp": "2026-12-06T18:09:17.818627+00:00", "source": "ci-cd-pipeline"}
+
+--- Rollback run (commit b360855, /readyz deliberately broken) ---
+{"eventType": "WebsiteCreated", "tenant": "user2", "version": "b360855", "pod": "user2-website-68f6f47b7b-kp2vz", "timestamp": "2026-12-06T18:17:41.657606+00:00"}
+{"eventType": "DeploymentRolledBack", "tenant": "user2", "version": "b360855", "timestamp": "2026-12-06T18:19:39.548753+00:00", "source": "ci-cd-pipeline"}
+{"eventType": "WebsiteCreated", "tenant": "user1", "version": "b360855", "pod": "user1-website-848899c44c-smxvx", "timestamp": "2026-12-06T18:19:47.772371+00:00"}
+{"eventType": "DeploymentRolledBack", "tenant": "user1", "version": "b360855", "timestamp": "2026-12-06T18:21:46.984438+00:00", "source": "ci-cd-pipeline"}
+{"eventType": "WebsiteCreated", "tenant": "user3", "version": "b360855", "pod": "user3-website-5f6cf845df-8kvpg", "timestamp": "2026-12-06T18:21:55.248178+00:00"}
+{"eventType": "DeploymentRolledBack", "tenant": "user3", "version": "b360855", "timestamp": "2026-12-06T18:23:54.395515+00:00", "source": "ci-cd-pipeline"}
+
+Successful run: https://github.com/pandey-raghvendra/devops-assignment-k8s/actions/runs/47683351146 (commit 73adc73)
+Rollback run:   https://github.com/pandey-raghvendra/devops-assignment-k8s/actions/runs/47684298856 (same run — user2/user1/user3 deploy jobs each failed+rolled back on commit b360855)

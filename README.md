@@ -27,7 +27,7 @@ runner, a real Kafka broker. Nothing here is mocked or simulated.
 ### 2. CI/CD pipeline with rollback & event trigger
 - [x] GitHub Actions builds + pushes to GHCR, deploys per-namespace, rolls back on failure, publishes Kafka event — [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml)
 - [x] Multi-user deployment (matrix over `user1`/`user2`/`user3`)
-- **Deliverables**: pipeline YAML → [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml); success/rollback/event proof → [`screenshots/01-cicd-pipeline-success.jpg`](screenshots/01-cicd-pipeline-success.jpg), [a real run](https://github.com/pandey-raghvendra/devops-assignment-k8s/actions), [`proof/kafka-cicd-events.txt`](proof/kafka-cicd-events.txt) (`DeploymentSucceeded`/`DeploymentRolledBack` captured live, rollback genuinely exercised, not staged)
+- **Deliverables**: pipeline YAML → [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml); success/rollback/event proof → [`screenshots/01-cicd-pipeline-success.jpg`](screenshots/01-cicd-pipeline-success.jpg), [a real run](https://github.com/pandey-raghvendra/devops-assignment-k8s/actions), [`proof/kafka-events.txt`](proof/kafka-events.txt) (`DeploymentSucceeded`/`DeploymentRolledBack` captured live by consuming the raw topic — rollback genuinely exercised by deliberately breaking `/readyz`, not staged)
 
 ### 3. Scaling, resource optimization & observability
 - [x] HPA per tenant (CPU/memory) — [`templates/hpa.yaml`](helm/website-chart/templates/hpa.yaml)
@@ -42,7 +42,7 @@ runner, a real Kafka broker. Nothing here is mocked or simulated.
 - [x] App publishes `WebsiteCreated` on deployment — [`app/app.py`](app/app.py)
 - [x] Consumer verifies events — [`kafka/consumer.py`](kafka/consumer.py)
 - [x] Event publishing wired into CI/CD — `deploy.yml`'s Kafka-publish steps
-- **Deliverables**: events published/consumed proof → [`proof/kafka-cicd-events.txt`](proof/kafka-cicd-events.txt); pipeline YAML → [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml)
+- **Deliverables**: events published/consumed proof → [`proof/kafka-events.txt`](proof/kafka-events.txt) (raw `KafkaConsumer` capture); pipeline YAML → [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml)
 
 ### Deliverables summary (top-level)
 - [x] Git repo: Dockerfile ([`app/Dockerfile`](app/Dockerfile)), Helm charts, CI/CD config — all in this repo
@@ -215,8 +215,22 @@ just N independent Helm releases.
 ### Demonstrating rollback
 
 Push a build that fails its readiness probe (e.g. a bad image tag or a
-`/readyz` that 500s) — `kubectl rollout status` times out, the workflow
-rolls back via Helm, and a `DeploymentRolledBack` event is published.
+`/readyz` that 500s) — `helm upgrade --wait` (or `kubectl rollout status`)
+fails, the "Rollback on failure" step runs `helm rollback`, and a
+`DeploymentRolledBack` event is published only if that rollback actually
+succeeded.
+
+Two real gotchas hit building this gate (see [Issues faced & fixes](#issues-faced--fixes)
+for the second): a `helm upgrade --wait` failure skips the explicit rollout-status
+step entirely, so gating the rollback step on that step's own outcome meant it
+never ran on the most common failure path; and GitHub Actions silently ANDs a
+bare `if:` expression with `success()`, so the Kafka-publish step gated on
+`steps.rollback.outcome == 'success'` was *always* skipped once the job had
+already failed, until `always()` was added explicitly.
+
+Verified for real: pushed a commit with `/readyz` returning 500, all 3
+tenants' deploys failed, rolled back, and published `DeploymentRolledBack` —
+[`proof/kafka-events.txt`](proof/kafka-events.txt), [run 47684298856](https://github.com/pandey-raghvendra/devops-assignment-k8s/actions/runs/47684298856).
 
 ## Kafka
 
@@ -273,6 +287,8 @@ Real problems hit while building this, kept here instead of swept under the rug:
 | A node went `NotReady` out of nowhere | kubelet stopped posting status; SSH itself timed out — genuine host-level freeze, not a k8s-layer issue | `aws ec2 reboot-instances` |
 | HPA wouldn't scale past 1 replica during the load test | Leftover `kubectl patch hpa --set maxReplicas=1` from an earlier resize operation was never reverted | `kubectl patch hpa ... -p '{"spec":{"maxReplicas":5}}'` — caught before the load test invalidated the whole demo |
 | New HPA-scaled replicas stuck in `ErrImagePull` on newer nodes | App image was only manually side-loaded (`ctr images import`) onto the original 2 nodes, not a registry — new nodes had no copy | Exported the image and imported it onto every node (`ctr -n k8s.io images export/import`); CI/CD pipeline publishing to GHCR made this a non-issue going forward |
+| CI/CD rollback step never ran on the most common failure | `helm upgrade --wait` failing (bad image/readiness probe) skips the explicit `kubectl rollout status` step entirely, so gating rollback on *that* step's own outcome meant the condition was never true | Changed the rollback step's `if:` to fire on any job failure, independent of which earlier step caused it |
+| Rollback's own `DeploymentRolledBack` Kafka event was still never published, even after the fix above | GitHub Actions silently ANDs a bare `if: <expr>` with `success()` — once the job had already failed, `if: steps.rollback.outcome == 'success'` was always skipped regardless of the expression's truth | Added `always()` explicitly: `if: always() && steps.rollback.outcome == 'success'`; verified by deliberately breaking `/readyz`, pushing, and confirming a real `DeploymentRolledBack` event for all 3 tenants |
 | CI/CD push to GHCR denied ("installation not allowed to Create organization package") | Default `GITHUB_TOKEN` has no package-write permission unless declared | Added `permissions: { packages: write }` to the workflow job |
 | CI/CD Kafka-publish step failed: `pip: command not found` | Runner host (Ubuntu on master) only has `python3`/`pip3`, no unversioned aliases | Changed workflow to call `pip3`/`python3` explicitly |
 | CI/CD Kafka-publish step failed: `NoBrokersAvailable` even though TCP connect worked | Kafka container had exited after a node reboot and never restarted — no `restart` policy in compose | Added `restart: unless-stopped` to the Kafka service |

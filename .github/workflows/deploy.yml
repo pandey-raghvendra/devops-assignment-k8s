@@ -98,8 +98,10 @@ jobs:
         # Only claim a rollback happened if `helm rollback` actually
         # succeeded — not on every failure (e.g. a first-time install has
         # no previous revision to roll back to, and should not report
-        # DeploymentRolledBack).
-        if: steps.rollback.outcome == 'success'
+        # DeploymentRolledBack). `always()` is required here: a bare `if:`
+        # expression gets an implicit `&& success()` from GitHub Actions,
+        # which would always skip this once the job has already failed.
+        if: always() && steps.rollback.outcome == 'success'
         run: |
           pip3 install -q kafka-python-ng
           python3 kafka/producer.py \

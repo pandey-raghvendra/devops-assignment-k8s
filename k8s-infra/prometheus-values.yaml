@@ -1,0 +1,76 @@
+# Trimmed values for the kube-prometheus-stack Helm chart — sized for a
+# small demo cluster (e.g. multiple t3.micro/t3.small nodes), not production.
+#
+# Install:
+#   helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
+#   helm install monitoring prometheus-community/kube-prometheus-stack \
+#     -n monitoring --create-namespace -f k8s-infra/prometheus-values.yaml
+
+alertmanager:
+  enabled: false
+
+# All non-daemonset monitoring components are pinned to the dedicated
+# monitoring node (label role=monitoring, taint dedicated=monitoring:NoSchedule)
+# so Prometheus/Grafana never compete with k3s control-plane or tenant pods
+# for CPU on the small app-serving nodes.
+_monitoringNodeSelector: &monitoringNodeSelector
+  role: monitoring
+_monitoringTolerations: &monitoringTolerations
+  - key: dedicated
+    operator: Equal
+    value: monitoring
+    effect: NoSchedule
+
+grafana:
+  enabled: true
+  adminPassword: admin
+  resources:
+    requests: { cpu: 50m, memory: 256Mi }
+    limits: { cpu: 300m, memory: 512Mi }
+  nodeSelector: *monitoringNodeSelector
+  tolerations: *monitoringTolerations
+  # This image's boot (apiserver GroupVersion registration, unified storage
+  # migrations) takes ~2.5-3min on small nodes — default probe timing kills
+  # it before it's ever ready. Give it real headroom.
+  livenessProbe:
+    httpGet: { path: /healthz, port: 3000 }
+    initialDelaySeconds: 180
+    timeoutSeconds: 30
+    failureThreshold: 10
+    periodSeconds: 15
+  readinessProbe:
+    httpGet: { path: /api/health, port: 3000 }
+    initialDelaySeconds: 60
+    timeoutSeconds: 30
+    failureThreshold: 10
+    periodSeconds: 15
+
+prometheus:
+  prometheusSpec:
+    retention: 6h
+    resources:
+      requests: { cpu: 100m, memory: 256Mi }
+      limits: { cpu: 500m, memory: 512Mi }
+    storageSpec: {}
+    nodeSelector: *monitoringNodeSelector
+    tolerations: *monitoringTolerations
+
+prometheusOperator:
+  resources:
+    requests: { cpu: 50m, memory: 128Mi }
+    limits: { cpu: 200m, memory: 256Mi }
+  nodeSelector: *monitoringNodeSelector
+  tolerations: *monitoringTolerations
+
+nodeExporter:
+  enabled: true
+
+kubeStateMetrics:
+  enabled: true
+
+kube-state-metrics:
+  nodeSelector: *monitoringNodeSelector
+  tolerations: *monitoringTolerations
+
+defaultRules:
+  create: false

@@ -1,0 +1,8 @@
+.DS_Store
+.claude/
+DevOps Assignment.pdf
+*.pem
+*.key
+.env
+__pycache__/
+*.pyc

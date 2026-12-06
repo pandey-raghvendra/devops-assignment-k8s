@@ -1,0 +1,100 @@
+name: Build, Deploy, Rollback & Notify
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      users:
+        description: "Comma-separated tenants to deploy"
+        default: "user1,user2,user3"
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository }}/website-app
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image_tag: ${{ steps.vars.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: vars
+        run: echo "sha=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/build-push-action@v5
+        with:
+          context: ./app
+          push: true
+          tags: |
+            ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.vars.outputs.sha }}
+            ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest
+
+  deploy:
+    needs: build
+    # Self-hosted runner required: it needs direct network access to the
+    # cluster's kube-apiserver and to the standalone Kafka broker (both
+    # private to the demo host, not publicly reachable by GitHub-hosted runners).
+    runs-on: self-hosted
+    strategy:
+      matrix:
+        tenant: [user1, user2, user3]
+      fail-fast: false
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Deploy with Helm
+        id: helm_deploy
+        run: |
+          helm upgrade --install ${{ matrix.tenant }}-website ./helm/website-chart \
+            -f ./helm/values-${{ matrix.tenant }}.yaml \
+            --set image.repository=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }} \
+            --set image.tag=${{ needs.build.outputs.image_tag }} \
+            --namespace ${{ matrix.tenant }} \
+            --create-namespace \
+            --wait --timeout 2m
+
+      - name: Verify rollout
+        id: rollout_check
+        run: |
+          kubectl rollout status deployment/${{ matrix.tenant }}-website \
+            -n ${{ matrix.tenant }} --timeout=90s
+
+      - name: Rollback on failure
+        if: failure() && steps.rollout_check.outcome == 'failure'
+        run: |
+          echo "Rollout failed — rolling back ${{ matrix.tenant }}-website"
+          helm rollback ${{ matrix.tenant }}-website -n ${{ matrix.tenant }}
+          kubectl rollout status deployment/${{ matrix.tenant }}-website \
+            -n ${{ matrix.tenant }} --timeout=90s
+
+      - name: Publish deployment event to Kafka (success)
+        if: success()
+        run: |
+          pip3 install -q kafka-python-ng
+          python3 kafka/producer.py \
+            --broker "${{ secrets.KAFKA_BROKER }}" \
+            --event-type DeploymentSucceeded \
+            --tenant ${{ matrix.tenant }} \
+            --version ${{ needs.build.outputs.image_tag }}
+
+      - name: Publish deployment event to Kafka (rollback)
+        if: failure()
+        run: |
+          pip3 install -q kafka-python-ng
+          python3 kafka/producer.py \
+            --broker "${{ secrets.KAFKA_BROKER }}" \
+            --event-type DeploymentRolledBack \
+            --tenant ${{ matrix.tenant }} \
+            --version ${{ needs.build.outputs.image_tag }}

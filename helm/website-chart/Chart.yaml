@@ -1,0 +1,6 @@
+apiVersion: v2
+name: website-chart
+description: Per-tenant website deployment (isolated namespace, ingress+TLS, HPA, NetworkPolicy)
+type: application
+version: 0.1.0
+appVersion: "1.0.0"

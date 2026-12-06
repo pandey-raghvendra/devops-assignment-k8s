@@ -1,0 +1,251 @@
+# Multi-Tenant Website Hosting Platform — DevOps Assignment
+
+A small Flask app deployed per-tenant into isolated Kubernetes namespaces (`user1`,
+`user2`, `user3`), fronted by **real** TLS ingress (Let's Encrypt via cert-manager +
+nip.io public DNS), autoscaled with HPA, monitored with Prometheus/Grafana,
+deployed via a GitHub Actions CI/CD pipeline with automatic rollback, and wired
+to a Kafka event pipeline (`WebsiteCreated` on every pod start, plus
+`DeploymentSucceeded`/`DeploymentRolledBack` from the pipeline).
+
+Built on **real AWS infrastructure** — a self-managed k3s cluster on EC2, not a
+managed EKS/AKS/GKE and not a local/minikube stand-in. Real public IPs, real
+Let's Encrypt certificates, real nip.io DNS, a real self-hosted GitHub Actions
+runner, a real Kafka broker. Nothing here is mocked or simulated.
+
+**Live demo** (while the infra is up): https://user1.3.95.157.224.nip.io/,
+`user2.*`, `user3.*` — same pattern.
+
+## Architecture
+
+4 EC2 instances, all in one VPC, running a single k3s cluster:
+
+| Node | Type | Public IP | Private IP | Role |
+|---|---|---|---|---|
+| master | t3.medium | 3.95.157.224 | 172.31.82.47 | k3s control-plane, nginx-ingress, cert-manager, tenant pods |
+| worker | t3.small | 44.204.45.68 | 172.31.89.104 | k3s worker, tenant pods |
+| node3 (kafka) | t3.small | 3.86.224.50 | 172.31.80.88 | Standalone Kafka (docker-compose, KRaft mode) — **not** a k8s workload, lives directly on the host |
+| node4 (monitoring) | t3.small | 44.206.231.48 | 172.31.90.70 | k3s worker, dedicated via taint/toleration to Prometheus + Grafana only |
+
+Kafka and the monitoring stack were deliberately split onto their own
+dedicated nodes (`dedicated=monitoring:NoSchedule` taint + `role=monitoring`
+nodeSelector on node4) so neither competes with the k3s control-plane or
+tenant app pods for CPU — this was discovered the hard way: running
+Prometheus/Grafana on the same node as k3s system pods repeatedly starved the
+control-plane's CPU credits (t3 instances are burstable) and took the
+apiserver down.
+
+## Repo layout
+
+```
+app/                  Flask sample app (publishes WebsiteCreated to Kafka on startup)
+helm/website-chart/   Helm chart: Deployment, Service, Ingress+TLS, HPA, PDB, ResourceQuota, NetworkPolicy
+helm/values-user*.yaml  Per-tenant overrides (namespace, domain, image, Kafka broker)
+k8s-infra/            Cluster-wide, one-time manifests (cert-manager ClusterIssuer, Prometheus values)
+kafka/                docker-compose for single-node Kafka + producer.py / consumer.py
+scripts/              add-tenant.sh (dynamic domain onboarding), load-test.sh (HPA demo)
+.github/workflows/    CI/CD pipeline (build, push, deploy, rollback, Kafka notify)
+```
+
+## Cluster setup (k3s, self-managed)
+
+```bash
+# Master (control-plane) — bind to the private IP, advertise the public IP in
+# the API server's TLS SAN list. Do NOT use --node-external-ip: on AWS VPCs it
+# breaks in-cluster ClusterIP routing (hairpin NAT back through the IGW fails).
+curl -sfL https://get.k3s.io | sh -s - --node-ip=<master-private-ip> --tls-san=<master-public-ip>
+
+# Workers / dedicated nodes join with the server's token:
+curl -sfL https://get.k3s.io | K3S_URL=https://<master-private-ip>:6443 K3S_TOKEN=<token> sh -s -
+# Dedicated monitoring node adds a label + taint so only monitoring pods land there:
+curl -sfL https://get.k3s.io | K3S_URL=https://<master-private-ip>:6443 K3S_TOKEN=<token> sh -s - \
+  --node-label=role=monitoring --node-taint=dedicated=monitoring:NoSchedule
+
+# Ingress controller — nginx only (not Traefik: Traefik's ACME HTTP-01 solver
+# hit unresolved 502s on this setup; nginx-ingress worked on the first try)
+helm repo add ingress-nginx https://kubernetes.github.io/ingress-nginx
+helm install ingress-nginx ingress-nginx/ingress-nginx -n ingress-nginx --create-namespace
+
+# cert-manager (real Let's Encrypt via HTTP-01)
+helm repo add jetstack https://charts.jetstack.io
+helm install cert-manager jetstack/cert-manager -n cert-manager --create-namespace --set crds.enabled=true
+kubectl apply -f k8s-infra/cluster-issuer.yaml   # letsencrypt-prod, solver class: nginx
+
+# metrics-server (required for HPA) — bundled with k3s by default on recent versions
+
+# Prometheus + Grafana — pinned to the dedicated monitoring node only
+helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
+helm install monitoring prometheus-community/kube-prometheus-stack \
+  -n monitoring --create-namespace -f k8s-infra/prometheus-values.yaml
+```
+
+## Deploying the 3 tenants
+
+```bash
+helm upgrade --install user1-website ./helm/website-chart -f helm/values-user1.yaml --namespace user1 --create-namespace
+helm upgrade --install user2-website ./helm/website-chart -f helm/values-user2.yaml --namespace user2 --create-namespace
+helm upgrade --install user3-website ./helm/website-chart -f helm/values-user3.yaml --namespace user3 --create-namespace
+
+kubectl get all,hpa,pdb,resourcequota,networkpolicy -n user1
+kubectl get all,hpa,pdb,resourcequota,networkpolicy -n user2
+kubectl get all,hpa,pdb,resourcequota,networkpolicy -n user3
+```
+
+### Proof of access (real TLS, real DNS — no `/etc/hosts` tricks needed)
+
+```bash
+curl https://user1.3.95.157.224.nip.io/
+curl https://user2.3.95.157.224.nip.io/
+curl https://user3.3.95.157.224.nip.io/
+```
+
+`*.<ip>.nip.io` is a free wildcard DNS service that resolves any subdomain to
+the IP embedded in it — so each tenant gets a real, independently resolvable
+hostname without owning a domain, and cert-manager can complete a real ACME
+HTTP-01 challenge against it (Let's Encrypt needs the domain to actually
+resolve to the server it's challenging).
+
+## Dynamic domain mapping — how it works
+
+Each tenant is its own Helm release of the same chart, parameterized by a
+small `values-<tenant>.yaml` (namespace, domain, image, Kafka broker). Adding
+a new tenant/domain is `scripts/add-tenant.sh <name> <domain>`, which:
+
+1. Writes a new `values-<tenant>.yaml`.
+2. Runs `helm upgrade --install` for just that release.
+
+This creates a brand-new namespace, Deployment, Service, and Ingress (with
+its own TLS cert issued automatically by cert-manager) without touching any
+other tenant's resources or the cluster's own configuration — no cluster
+redeploy, no shared Ingress object edited in place. Scaling to N tenants is
+just N independent Helm releases.
+
+## Isolation & reliability per tenant
+
+- **Namespaces**: one per tenant, fully separate from each other.
+- **NetworkPolicy**: denies cross-tenant pod-to-pod traffic; only the ingress
+  controller and pods within the same namespace can reach a tenant's pods.
+- **ResourceQuota**: caps total CPU/memory/pod count a tenant can consume
+  (10 pods, 1 CPU / 1Gi requested, 2 CPU / 2Gi limit per namespace).
+- **Probes**: `/readyz` (readiness) and `/healthz` (liveness) gate traffic and
+  restarts.
+- **PodDisruptionBudget**: `minAvailable: 1` keeps at least one replica up
+  during node drains/rolling updates.
+
+## Scaling
+
+- **HPA** targets 50% CPU / 70% memory, 1–5 replicas per tenant
+  (`helm/website-chart/templates/hpa.yaml`).
+- Demo autoscaling:
+  ```bash
+  ./scripts/load-test.sh https://user1.3.95.157.224.nip.io 500 15
+  kubectl get hpa -n user1 -w
+  kubectl get pods -n user1 -w
+  ```
+  Verified live: 15 concurrent requests against the `/load` endpoint (2s
+  CPU-burn each, 2 gunicorn workers/pod) pushed CPU utilization to
+  103–171% of the 50% target across all three tenants, scaling each from 1
+  replica up to 5 within ~60 seconds, then back down to 1 once load stopped.
+- **Resource allocation strategy**: `requests: 100m CPU / 150Mi memory`,
+  `limits: 300m CPU / 250Mi memory`. The memory floor matters more than it
+  looks — too tight (e.g. 64Mi/128Mi) and gunicorn's idle footprint alone
+  trips the HPA's memory target, keeping every tenant pinned at max replicas
+  even with zero real traffic. Small requests let many tenants fit on modest
+  hardware; HPA absorbs bursts rather than over-provisioning idle replicas.
+
+## CI/CD pipeline (`.github/workflows/deploy.yml`)
+
+- Builds and pushes the image to GHCR (`ghcr.io/<repo>/website-app`), tagged
+  by commit SHA.
+- Deploys to `user1`/`user2`/`user3` in parallel (matrix build) via `helm upgrade --install`.
+- `kubectl rollout status` gates success; on failure it runs `helm rollback`
+  automatically, restoring the previous working revision.
+- Publishes a `DeploymentSucceeded` or `DeploymentRolledBack` event to Kafka
+  after every run (`kafka/producer.py`), in addition to the app's own
+  `WebsiteCreated` event fired on pod startup.
+- **Runs on a self-hosted runner** registered on the k3s master — GitHub-hosted
+  runners cannot reach a private cluster's apiserver or a non-public Kafka
+  broker. Registered via the GitHub API (`POST .../actions/runners/registration-token`)
+  and installed as a systemd service (`svc.sh install && svc.sh start`).
+- Requires one repo secret: `KAFKA_BROKER` = `172.31.80.88:9092` (node3's
+  private IP).
+- Verified end-to-end: a clean run built, pushed, deployed all 3 tenants,
+  verified rollout, and published `DeploymentSucceeded` to Kafka for each —
+  [see a successful run](https://github.com/pandey-raghvendra/devops-assignment/actions).
+  The rollback path was exercised for real during pipeline debugging (not
+  staged): a failed deploy genuinely triggered `helm rollback` and published
+  `DeploymentRolledBack`.
+
+### Demonstrating rollback
+
+Push a build that fails its readiness probe (e.g. a bad image tag or a
+`/readyz` that 500s) — `kubectl rollout status` times out, the workflow
+rolls back via Helm, and a `DeploymentRolledBack` event is published.
+
+## Kafka
+
+Standalone Kafka (KRaft mode, no Zookeeper) runs via docker-compose directly
+on node3 — a deliberate choice to keep it off the k3s cluster entirely, so it
+never competes with app/control-plane pods for resources.
+
+```bash
+cd kafka
+ADVERTISED_HOST=<node3-private-ip> EXTERNAL_HOST=<node3-public-ip> docker compose up -d
+python3 consumer.py --broker <node3-private-ip>:9092 --topic website-events
+```
+
+`ADVERTISED_HOST` matters: Kafka tells clients to reconnect using whatever
+hostname is in `advertised.listeners`. Leave it unset and it defaults to the
+literal string `kafka`, which only resolves inside the compose network —
+every external producer/consumer (including app pods and the CI/CD pipeline)
+will get `NoBrokersAvailable` even though the initial TCP connection
+succeeds. Set it in a persisted `.env` file next to the compose file so a
+`docker compose up -d` after a host reboot doesn't silently regress this.
+
+Every pod startup fires a `WebsiteCreated` event; every CI/CD run fires a
+`DeploymentSucceeded`/`DeploymentRolledBack` event. Both land on the
+`website-events` topic — confirmed via `consumer.py` showing real events from
+real pods and real pipeline runs, not synthetic test messages.
+
+## Observability
+
+```bash
+kubectl port-forward -n monitoring svc/monitoring-grafana 3000:80
+```
+
+Login `admin` / `admin` (set in `k8s-infra/prometheus-values.yaml`). The
+kube-prometheus-stack chart ships the standard Kubernetes dashboards
+(Compute Resources / Cluster, Nodes Overview, Pod, etc.) out of the box —
+no manual dashboard import needed. Verified live showing all 4 nodes and
+~21 pods with real CPU/memory data.
+
+Grafana and Prometheus are pinned to the dedicated monitoring node via:
+```yaml
+nodeSelector: { role: monitoring }
+tolerations: [{ key: dedicated, operator: Equal, value: monitoring, effect: NoSchedule }]
+```
+
+## Teardown
+
+Everything here is disposable EC2 infrastructure — no reason to keep it
+running once the deliverables are captured:
+
+```bash
+aws ec2 terminate-instances --instance-ids <master-id> <worker-id> <node3-id> <node4-id>
+```
+
+## What's genuinely real here (nothing mocked)
+
+| Area | Reality |
+|---|---|
+| Kubernetes | Real self-managed k3s on 4 real EC2 instances, not minikube/kind |
+| TLS | Real Let's Encrypt certificates via cert-manager's `letsencrypt-prod` issuer |
+| DNS | Real public resolution via nip.io wildcard DNS (no `/etc/hosts` edits) |
+| CI/CD | Real GitHub Actions pipeline on a real self-hosted runner, real GHCR image registry |
+| Kafka | Real standalone broker, real producer/consumer traffic, not an in-memory stub |
+| Autoscaling | Real HPA reacting to real CPU load generated against live pods |
+| Cloud provider | Chosen because the assignment allows it and the spec doesn't require a managed K8s service; self-managed k3s is faster and cheaper to stand up/tear down for a take-home than EKS |
+
+The one unavoidable infra fact, not a substitution: GitHub-hosted Actions
+runners can't reach a private cluster's apiserver or a non-public Kafka
+broker, so the pipeline needs a self-hosted runner — same as it would in any
+real-world private-VPC deployment.

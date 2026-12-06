@@ -1,0 +1,66 @@
+# Default values, overridden per-tenant in values-userN.yaml
+tenant: user1
+namespace: user1
+
+image:
+  repository: ghcr.io/REPLACE_ME/website-app
+  tag: latest
+  pullPolicy: IfNotPresent
+
+replicaCount: 1
+
+service:
+  port: 80
+  targetPort: 5000
+
+domain: user1.example.com
+
+ingress:
+  enabled: true
+  className: nginx
+  tlsSecretName: user1-tls
+  clusterIssuer: letsencrypt-prod
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 150Mi
+  limits:
+    cpu: 300m
+    memory: 250Mi
+
+probes:
+  readiness:
+    path: /readyz
+    initialDelaySeconds: 3
+    periodSeconds: 5
+  liveness:
+    path: /healthz
+    initialDelaySeconds: 5
+    periodSeconds: 10
+
+hpa:
+  enabled: true
+  minReplicas: 1
+  maxReplicas: 5
+  targetCPUUtilizationPercentage: 50
+  targetMemoryUtilizationPercentage: 70
+
+pdb:
+  enabled: true
+  minAvailable: 1
+
+resourceQuota:
+  enabled: true
+  pods: "10"
+  requestsCpu: "1"
+  requestsMemory: "1Gi"
+  limitsCpu: "2"
+  limitsMemory: "2Gi"
+
+networkPolicy:
+  enabled: true
+
+kafka:
+  broker: ""
+  topic: website-events

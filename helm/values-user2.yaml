@@ -1,0 +1,9 @@
+tenant: user2
+namespace: user2
+domain: user2.3.95.157.224.nip.io
+image:
+  repository: ghcr.io/REPLACE_ME/website-app
+  tag: latest
+kafka:
+  broker: "172.31.80.88:9092"
+  topic: website-events

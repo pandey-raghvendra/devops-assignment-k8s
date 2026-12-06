@@ -1,0 +1,26 @@
+# Cluster-wide cert-manager ClusterIssuer — installed once, used by every tenant's Ingress.
+# Swap to letsencrypt-prod (ACME http01) once a real public domain + reachable port 80 exist.
+# For a pure local/demo cluster without public DNS, use the self-signed variant below instead.
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: letsencrypt-prod
+spec:
+  acme:
+    server: https://acme-v02.api.letsencrypt.org/directory
+    # email intentionally omitted (optional for ACME) — set your own via
+    # `kubectl edit clusterissuer letsencrypt-prod` if you want expiry notices.
+    privateKeySecretRef:
+      name: letsencrypt-prod-key
+    solvers:
+      - http01:
+          ingress:
+            class: nginx
+---
+# Self-signed fallback issuer, for demo environments with no public DNS reachability.
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: selfsigned
+spec:
+  selfSigned: {}

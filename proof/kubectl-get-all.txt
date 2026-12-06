@@ -1,0 +1,123 @@
+=== kubectl get all,hpa,pdb,resourcequota,networkpolicy,ingress,certificate -n user1 ===
+NAME                                 READY   STATUS    RESTARTS   AGE
+pod/user1-website-5c967b8687-4c2dl   1/1     Running   0          5m17s
+
+NAME                    TYPE        CLUSTER-IP      EXTERNAL-IP   PORT(S)   AGE
+service/user1-website   ClusterIP   10.43.219.251   <none>        80/TCP    3h30m
+
+NAME                            READY   UP-TO-DATE   AVAILABLE   AGE
+deployment.apps/user1-website   1/1     1            1           3h30m
+
+NAME                                       DESIRED   CURRENT   READY   AGE
+replicaset.apps/user1-website-57df6cf9f9   0         0         0       18m
+replicaset.apps/user1-website-58d9d5676d   0         0         0       37m
+replicaset.apps/user1-website-599dd76564   0         0         0       27m
+replicaset.apps/user1-website-5c967b8687   1         1         1       5m17s
+replicaset.apps/user1-website-5f9967d7f    0         0         0       8m6s
+replicaset.apps/user1-website-65dc4d5b44   0         0         0       24m
+replicaset.apps/user1-website-66c5fffd64   0         0         0       63m
+replicaset.apps/user1-website-6bbb7fcc48   0         0         0       65m
+replicaset.apps/user1-website-7477f47b67   0         0         0       11m
+replicaset.apps/user1-website-778498669b   0         0         0       55m
+replicaset.apps/user1-website-846c557c4    0         0         0       83m
+
+NAME                                                REFERENCE                  TARGETS                        MINPODS   MAXPODS   REPLICAS   AGE
+horizontalpodautoscaler.autoscaling/user1-website   Deployment/user1-website   cpu: 4%/50%, memory: 34%/70%   1         5         1          3h30m
+
+NAME                                       MIN AVAILABLE   MAX UNAVAILABLE   ALLOWED DISRUPTIONS   AGE
+poddisruptionbudget.policy/user1-website   1               N/A               0                     3h30m
+
+NAME                        REQUEST                                                        LIMIT                                          AGE
+resourcequota/user1-quota   pods: 1/10, requests.cpu: 100m/1, requests.memory: 150Mi/1Gi   limits.cpu: 300m/2, limits.memory: 250Mi/2Gi   3h30m
+
+NAME                                              POD-SELECTOR   AGE
+networkpolicy.networking.k8s.io/user1-isolation   <none>         3h30m
+
+NAME                                      CLASS   HOSTS                       ADDRESS                                   PORTS     AGE
+ingress.networking.k8s.io/user1-website   nginx   user1.3.95.157.224.nip.io   172.31.80.88,172.31.82.47,172.31.89.104   80, 443   3h30m
+
+NAME                                    READY   SECRET      AGE
+certificate.cert-manager.io/user1-tls   True    user1-tls   76m
+
+=== kubectl get all,hpa,pdb,resourcequota,networkpolicy,ingress,certificate -n user2 ===
+NAME                                 READY   STATUS    RESTARTS   AGE
+pod/user2-website-7b56b99dd8-lrmzl   1/1     Running   0          5m35s
+
+NAME                    TYPE        CLUSTER-IP      EXTERNAL-IP   PORT(S)   AGE
+service/user2-website   ClusterIP   10.43.212.255   <none>        80/TCP    3h30m
+
+NAME                            READY   UP-TO-DATE   AVAILABLE   AGE
+deployment.apps/user2-website   1/1     1            1           3h30m
+
+NAME                                       DESIRED   CURRENT   READY   AGE
+replicaset.apps/user2-website-565c469cc9   0         0         0       57m
+replicaset.apps/user2-website-56fdd9dff9   0         0         0       63m
+replicaset.apps/user2-website-578b867744   0         0         0       18m
+replicaset.apps/user2-website-57d79545d7   0         0         0       36m
+replicaset.apps/user2-website-5bf5dc9656   0         0         0       10m
+replicaset.apps/user2-website-67d8486f5    0         0         0       27m
+replicaset.apps/user2-website-7b56b99dd8   1         1         1       5m35s
+replicaset.apps/user2-website-7ffbd7f9     0         0         0       65m
+replicaset.apps/user2-website-8466b88b5f   0         0         0       83m
+replicaset.apps/user2-website-cd4cfd576    0         0         0       7m56s
+replicaset.apps/user2-website-fdcd6476c    0         0         0       24m
+
+NAME                                                REFERENCE                  TARGETS                        MINPODS   MAXPODS   REPLICAS   AGE
+horizontalpodautoscaler.autoscaling/user2-website   Deployment/user2-website   cpu: 4%/50%, memory: 34%/70%   1         5         1          3h30m
+
+NAME                                       MIN AVAILABLE   MAX UNAVAILABLE   ALLOWED DISRUPTIONS   AGE
+poddisruptionbudget.policy/user2-website   1               N/A               0                     3h30m
+
+NAME                        REQUEST                                                        LIMIT                                          AGE
+resourcequota/user2-quota   pods: 1/10, requests.cpu: 100m/1, requests.memory: 150Mi/1Gi   limits.cpu: 300m/2, limits.memory: 250Mi/2Gi   3h30m
+
+NAME                                              POD-SELECTOR   AGE
+networkpolicy.networking.k8s.io/user2-isolation   <none>         3h30m
+
+NAME                                      CLASS   HOSTS                       ADDRESS                                   PORTS     AGE
+ingress.networking.k8s.io/user2-website   nginx   user2.3.95.157.224.nip.io   172.31.80.88,172.31.82.47,172.31.89.104   80, 443   3h30m
+
+NAME                                    READY   SECRET      AGE
+certificate.cert-manager.io/user2-tls   True    user2-tls   3h30m
+
+=== kubectl get all,hpa,pdb,resourcequota,networkpolicy,ingress,certificate -n user3 ===
+NAME                                READY   STATUS    RESTARTS   AGE
+pod/user3-website-d7b8f6449-fgcps   1/1     Running   0          5m56s
+
+NAME                    TYPE        CLUSTER-IP     EXTERNAL-IP   PORT(S)   AGE
+service/user3-website   ClusterIP   10.43.12.236   <none>        80/TCP    3h30m
+
+NAME                            READY   UP-TO-DATE   AVAILABLE   AGE
+deployment.apps/user3-website   1/1     1            1           3h30m
+
+NAME                                       DESIRED   CURRENT   READY   AGE
+replicaset.apps/user3-website-57b6bccf4b   0         0         0       27m
+replicaset.apps/user3-website-57c945d58b   0         0         0       63m
+replicaset.apps/user3-website-5dc7b4d4b8   0         0         0       83m
+replicaset.apps/user3-website-6c97cbdd94   0         0         0       24m
+replicaset.apps/user3-website-76779587c8   0         0         0       66m
+replicaset.apps/user3-website-76b4c699b9   0         0         0       11m
+replicaset.apps/user3-website-794d7447f7   0         0         0       8m30s
+replicaset.apps/user3-website-86b558c786   0         0         0       37m
+replicaset.apps/user3-website-9cfc9594f    0         0         0       18m
+replicaset.apps/user3-website-d7b8f6449    1         1         1       5m56s
+replicaset.apps/user3-website-dd8988678    0         0         0       60m
+
+NAME                                                REFERENCE                  TARGETS                        MINPODS   MAXPODS   REPLICAS   AGE
+horizontalpodautoscaler.autoscaling/user3-website   Deployment/user3-website   cpu: 5%/50%, memory: 34%/70%   1         5         1          3h30m
+
+NAME                                       MIN AVAILABLE   MAX UNAVAILABLE   ALLOWED DISRUPTIONS   AGE
+poddisruptionbudget.policy/user3-website   1               N/A               0                     3h30m
+
+NAME                        REQUEST                                                        LIMIT                                          AGE
+resourcequota/user3-quota   pods: 1/10, requests.cpu: 100m/1, requests.memory: 150Mi/1Gi   limits.cpu: 300m/2, limits.memory: 250Mi/2Gi   3h30m
+
+NAME                                              POD-SELECTOR   AGE
+networkpolicy.networking.k8s.io/user3-isolation   <none>         3h30m
+
+NAME                                      CLASS   HOSTS                       ADDRESS                                   PORTS     AGE
+ingress.networking.k8s.io/user3-website   nginx   user3.3.95.157.224.nip.io   172.31.80.88,172.31.82.47,172.31.89.104   80, 443   3h30m
+
+NAME                                    READY   SECRET      AGE
+certificate.cert-manager.io/user3-tls   True    user3-tls   3h30m
+

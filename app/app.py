@@ -82,7 +82,7 @@ def healthz():
 
 @app.route("/readyz")
 def readyz():
-    return jsonify({"status": "ready"}), 200
+    return jsonify({"status": "not ready"}), 500
 
 
 @app.route("/load")

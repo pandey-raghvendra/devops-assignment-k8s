@@ -192,7 +192,10 @@ just N independent Helm releases.
 ## CI/CD pipeline (`.github/workflows/deploy.yml`)
 
 - Builds and pushes the image to GHCR (`ghcr.io/<repo>/website-app`), tagged
-  by commit SHA.
+  by commit SHA. The GHCR package is public (default for a public repo's
+  `GITHUB_TOKEN`-pushed images), so the cluster can pull it with no
+  `imagePullSecret` — if the package were made private, the Helm chart would
+  need one added.
 - Deploys to `user1`/`user2`/`user3` in parallel (matrix build) via `helm upgrade --install`.
 - `kubectl rollout status` gates success; on failure it runs `helm rollback`
   automatically, restoring the previous working revision.
@@ -241,7 +244,8 @@ though node3 is also a joined k3s worker that can take tenant pod overflow.
 
 ```bash
 cd kafka
-ADVERTISED_HOST=<node3-private-ip> EXTERNAL_HOST=<node3-public-ip> docker compose up -d
+cp .env.example .env   # fill in ADVERTISED_HOST/EXTERNAL_HOST for this host
+docker compose up -d
 python3 consumer.py --broker <node3-private-ip>:9092 --topic website-events
 ```
 
@@ -264,11 +268,15 @@ real pods and real pipeline runs, not synthetic test messages.
 kubectl port-forward -n monitoring svc/monitoring-grafana 3000:80
 ```
 
-Login `admin` / `admin` (set in `k8s-infra/prometheus-values.yaml`). The
-kube-prometheus-stack chart ships the standard Kubernetes dashboards
-(Compute Resources / Cluster, Nodes Overview, Pod, etc.) out of the box —
-no manual dashboard import needed. Verified live showing all 4 nodes and
-~21 pods with real CPU/memory data.
+Login `admin` / `admin` (demo only — set in `k8s-infra/prometheus-values.yaml`).
+The kube-prometheus-stack chart ships the standard Kubernetes dashboards out
+of the box — no manual dashboard import needed. Verified live showing all 4
+nodes and ~21 pods with real CPU/memory data ([`screenshots/07`](screenshots/07-grafana-nodes-overview.jpg)).
+
+Per-tenant/per-website metrics: the bundled **"Kubernetes / Compute
+Resources / Namespace (Pods)"** dashboard gives exactly this — select
+`user1`/`user2`/`user3` from its Namespace dropdown to see that tenant's
+pod-level CPU/memory in isolation, same data source, no extra setup.
 
 Grafana and Prometheus are pinned to the dedicated monitoring node via:
 ```yaml

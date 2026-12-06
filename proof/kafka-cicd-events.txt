@@ -17,4 +17,10 @@ This confirms:
 - DeploymentSucceeded/DeploymentRolledBack published by the GitHub Actions pipeline (kafka/producer.py) after each tenant's Helm deploy
 - Rollback path (helm rollback) genuinely exercised, not staged, during real pipeline debugging
 
-GitHub Actions run (clean, all green): https://github.com/pandey-raghvendra/devops-assignment/actions/runs/47677740601
+GitHub Actions run (clean, all green, current repo): https://github.com/pandey-raghvendra/devops-assignment-k8s/actions/runs/47681547828
+
+Note: the run that genuinely exercised the rollback above happened on the
+original development repo before its history was squashed into this one
+(see "Issues faced & fixes" in the README) — that repo is now private, so
+its Actions UI isn't reviewable here. This log is the preserved evidence of
+that real rollback event.

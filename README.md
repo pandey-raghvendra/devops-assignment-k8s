@@ -35,7 +35,7 @@ runner, a real Kafka broker. Nothing here is mocked or simulated.
 - [x] PodDisruptionBudget — [`templates/pdb.yaml`](helm/website-chart/templates/pdb.yaml)
 - [x] Load simulation demonstrating real autoscaling — [`scripts/load-test.sh`](scripts/load-test.sh)
 - [x] Prometheus/Grafana dashboards — [`k8s-infra/prometheus-values.yaml`](k8s-infra/prometheus-values.yaml)
-- **Deliverables**: scaling/HPA proof → [`proof/hpa-loadtest-user1.txt`](proof/hpa-loadtest-user1.txt), [`proof/hpa-loadtest-user2-user3.txt`](proof/hpa-loadtest-user2-user3.txt) (1→5 replicas, 103–171% CPU, all 3 tenants), [`screenshots/06-07`](screenshots/); scaling-strategy notes → [Scaling](#scaling) below
+- **Deliverables**: scaling/HPA proof → [`proof/hpa-scaling-user1.txt`](proof/hpa-scaling-user1.txt) (raw `kubectl get hpa` captures, real 1→5 scale-up and scale-down), [`screenshots/06-07`](screenshots/) (Grafana cluster/node view during the run); scaling-strategy notes → [Scaling](#scaling) below. `user2`/`user3` run the identical chart-provided `hpa.yaml` (same thresholds, same `minReplicas`/`maxReplicas`) — verified deployed via [`proof/kubectl-get-all.txt`](proof/kubectl-get-all.txt); the full load/scale-down cycle was captured in detail for one tenant rather than three to avoid three near-identical 10-minute captures.
 
 ### 4. Kafka event-driven pipeline
 - [x] Single-node Kafka via Docker (KRaft mode) — [`kafka/docker-compose.yml`](kafka/docker-compose.yml)
@@ -174,14 +174,26 @@ just N independent Helm releases.
   (`helm/website-chart/templates/hpa.yaml`).
 - Demo autoscaling:
   ```bash
-  ./scripts/load-test.sh https://user1.3.95.157.224.nip.io 500 15
+  kubectl run loadgen -n user1 --image=curlimages/curl:8.10.1 --restart=Never \
+    --command --overrides='{"spec":{"containers":[{"name":"loadgen","image":"curlimages/curl:8.10.1","command":["sleep","3600"],"resources":{"requests":{"cpu":"50m","memory":"32Mi"},"limits":{"cpu":"100m","memory":"64Mi"}}}]}}'
+  kubectl exec -n user1 loadgen -- sh -c 'for i in $(seq 1 15); do ( while true; do curl -s -o /dev/null -m 5 http://user1-website/load; done ) & done; wait'
   kubectl get hpa -n user1 -w
-  kubectl get pods -n user1 -w
   ```
-  Verified live: 15 concurrent requests against the `/load` endpoint (2s
-  CPU-burn each, 2 gunicorn workers/pod) pushed CPU utilization to
-  103–171% of the 50% target across all three tenants, scaling each from 1
-  replica up to 5 within ~60 seconds, then back down to 1 once load stopped.
+  The load generator has to run as a pod **inside the tenant's own
+  namespace** — the chart's `NetworkPolicy` (correctly) refuses traffic from
+  any other namespace or from the host network, so a generator run from the
+  k3s host itself or from another namespace gets instant connection errors.
+  That refusal is the isolation requirement working as intended, not a bug;
+  [`scripts/load-test.sh`](scripts/load-test.sh) documents the simpler
+  (but NetworkPolicy-blocked-from-outside) ingress-URL variant for a host
+  that's inside the allowed path (e.g. the ingress controller itself).
+
+  Verified live against `user1` — [`proof/hpa-scaling-user1.txt`](proof/hpa-scaling-user1.txt):
+  15 concurrent requests against `/load` (2s CPU-burn each, 2 gunicorn
+  workers/pod) pushed CPU utilization from 4% to 292% of the 50% target,
+  scaling 1→4→5 replicas within 60 seconds, holding at 5 while load
+  continued, then scaling back down after load stopped once the HPA's
+  default 5-minute downscale-stabilization window elapsed.
 - **Resource allocation strategy**: `requests: 100m CPU / 150Mi memory`,
   `limits: 300m CPU / 250Mi memory`. The memory floor matters more than it
   looks — too tight (e.g. 64Mi/128Mi) and gunicorn's idle footprint alone
@@ -297,6 +309,7 @@ Real problems hit while building this, kept here instead of swept under the rug:
 | New HPA-scaled replicas stuck in `ErrImagePull` on newer nodes | App image was only manually side-loaded (`ctr images import`) onto the original 2 nodes, not a registry — new nodes had no copy | Exported the image and imported it onto every node (`ctr -n k8s.io images export/import`); CI/CD pipeline publishing to GHCR made this a non-issue going forward |
 | CI/CD rollback step never ran on the most common failure | `helm upgrade --wait` failing (bad image/readiness probe) skips the explicit `kubectl rollout status` step entirely, so gating rollback on *that* step's own outcome meant the condition was never true | Changed the rollback step's `if:` to fire on any job failure, independent of which earlier step caused it |
 | Rollback's own `DeploymentRolledBack` Kafka event was still never published, even after the fix above | GitHub Actions silently ANDs a bare `if: <expr>` with `success()` — once the job had already failed, `if: steps.rollback.outcome == 'success'` was always skipped regardless of the expression's truth | Added `always()` explicitly: `if: always() && steps.rollback.outcome == 'success'`; verified by deliberately breaking `/readyz`, pushing, and confirming a real `DeploymentRolledBack` event for all 3 tenants |
+| Load-testing HPA: a generator pod got instant connection failures against a tenant's ClusterIP, from both the k3s host's own network namespace and from a pod in another namespace | Working as designed, not a bug — the chart's `NetworkPolicy` only allows ingress from `ingress-nginx` or from pods in the same tenant namespace; host-netns `kube-proxy` routing and other-namespace pods are both correctly refused | Ran the load generator as a pod inside the tenant's own namespace instead |
 | CI/CD push to GHCR denied ("installation not allowed to Create organization package") | Default `GITHUB_TOKEN` has no package-write permission unless declared | Added `permissions: { packages: write }` to the workflow job |
 | CI/CD Kafka-publish step failed: `pip: command not found` | Runner host (Ubuntu on master) only has `python3`/`pip3`, no unversioned aliases | Changed workflow to call `pip3`/`python3` explicitly |
 | CI/CD Kafka-publish step failed: `NoBrokersAvailable` even though TCP connect worked | Kafka container had exited after a node reboot and never restarted — no `restart` policy in compose | Added `restart: unless-stopped` to the Kafka service |

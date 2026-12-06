@@ -15,6 +15,40 @@ runner, a real Kafka broker. Nothing here is mocked or simulated.
 **Live demo** (while the infra is up): https://user1.3.95.157.224.nip.io/,
 `user2.*`, `user3.*` — same pattern.
 
+## Deliverables checklist (against the assignment brief)
+
+### 1. Multi-tenant deployment & dynamic domain mapping
+- [x] 3 user websites in separate namespaces (`user1`/`user2`/`user3`) via Helm — [`helm/website-chart`](helm/website-chart), [`helm/values-user{1,2,3}.yaml`](helm/values-user1.yaml)
+- [x] Ingress with automatic TLS for all 3 — [`templates/ingress.yaml`](helm/website-chart/templates/ingress.yaml) + [`k8s-infra/cluster-issuer.yaml`](k8s-infra/cluster-issuer.yaml) (real Let's Encrypt, not self-signed)
+- [x] Readiness/liveness probes, resource requests/limits, NetworkPolicy — [`deployment.yaml`](helm/website-chart/templates/deployment.yaml), [`networkpolicy.yaml`](helm/website-chart/templates/networkpolicy.yaml)
+- [x] Dynamic domain mapping, no cluster redeploy needed — see [Dynamic domain mapping](#dynamic-domain-mapping--how-it-works) below, demoed via [`scripts/add-tenant.sh`](scripts/add-tenant.sh)
+- **Deliverables**: `kubectl get all,hpa,pdb,resourcequota,networkpolicy -n <ns>` → [`proof/kubectl-final-state.txt`](proof/kubectl-final-state.txt); curl/browser proof → [`screenshots/02-04-userN-live-https.jpg`](screenshots/); domain-mapping explanation → [below](#dynamic-domain-mapping--how-it-works)
+
+### 2. CI/CD pipeline with rollback & event trigger
+- [x] GitHub Actions builds + pushes to GHCR, deploys per-namespace, rolls back on failure, publishes Kafka event — [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml)
+- [x] Multi-user deployment (matrix over `user1`/`user2`/`user3`)
+- **Deliverables**: pipeline YAML → [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml); success/rollback/event proof → [`screenshots/01-cicd-pipeline-success.jpg`](screenshots/01-cicd-pipeline-success.jpg), [a real run](https://github.com/pandey-raghvendra/devops-assignment-k8s/actions), [`proof/kafka-cicd-events.txt`](proof/kafka-cicd-events.txt) (`DeploymentSucceeded`/`DeploymentRolledBack` captured live, rollback genuinely exercised, not staged)
+
+### 3. Scaling, resource optimization & observability
+- [x] HPA per tenant (CPU/memory) — [`templates/hpa.yaml`](helm/website-chart/templates/hpa.yaml)
+- [x] ResourceQuota per namespace — [`templates/resourcequota.yaml`](helm/website-chart/templates/resourcequota.yaml)
+- [x] PodDisruptionBudget — [`templates/pdb.yaml`](helm/website-chart/templates/pdb.yaml)
+- [x] Load simulation demonstrating real autoscaling — [`scripts/load-test.sh`](scripts/load-test.sh)
+- [x] Prometheus/Grafana dashboards — [`k8s-infra/prometheus-values.yaml`](k8s-infra/prometheus-values.yaml)
+- **Deliverables**: scaling/HPA proof → [`proof/hpa-loadtest-user1.txt`](proof/hpa-loadtest-user1.txt), [`proof/hpa-loadtest-user2-user3.txt`](proof/hpa-loadtest-user2-user3.txt) (1→5 replicas, 103–171% CPU, all 3 tenants), [`screenshots/06-07`](screenshots/); scaling-strategy notes → [Scaling](#scaling) below
+
+### 4. Kafka event-driven pipeline
+- [x] Single-node Kafka via Docker (KRaft mode) — [`kafka/docker-compose.yml`](kafka/docker-compose.yml)
+- [x] App publishes `WebsiteCreated` on deployment — [`app/app.py`](app/app.py)
+- [x] Consumer verifies events — [`kafka/consumer.py`](kafka/consumer.py)
+- [x] Event publishing wired into CI/CD — `deploy.yml`'s Kafka-publish steps
+- **Deliverables**: events published/consumed proof → [`proof/kafka-cicd-events.txt`](proof/kafka-cicd-events.txt); pipeline YAML → [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml)
+
+### Deliverables summary (top-level)
+- [x] Git repo: Dockerfile ([`app/Dockerfile`](app/Dockerfile)), Helm charts, CI/CD config — all in this repo
+- [x] README: deployment steps, scaling, rollback — this file
+- [x] Proof of work for all 5 areas (multi-tenant deploy, scaling under load, CI/CD + rollback + events, Kafka, observability dashboards) — [`screenshots/`](screenshots/) + [`proof/`](proof/)
+
 ## Architecture
 
 4 EC2 instances, all in one VPC, running a single k3s cluster:
@@ -170,7 +204,7 @@ just N independent Helm releases.
   private IP).
 - Verified end-to-end: a clean run built, pushed, deployed all 3 tenants,
   verified rollout, and published `DeploymentSucceeded` to Kafka for each —
-  [see a successful run](https://github.com/pandey-raghvendra/devops-assignment/actions).
+  [see a successful run](https://github.com/pandey-raghvendra/devops-assignment-k8s/actions).
   The rollback path was exercised for real during pipeline debugging (not
   staged): a failed deploy genuinely triggered `helm rollback` and published
   `DeploymentRolledBack`.

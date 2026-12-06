@@ -1,0 +1,21 @@
+=== HPA Load Test Evidence: user1 ===
+
+--- Before load (idle) ---
+NAME            REFERENCE                  TARGETS                        MINPODS   MAXPODS   REPLICAS   AGE
+user1-website   Deployment/user1-website   cpu: 1%/50%, memory: 34%/70%   1         5         1          117m
+
+--- +10s into load ---
+user1-website   Deployment/user1-website   cpu: 1%/50%, memory: 34%/70%   1         5         1          117m
+
+--- +30s into load (scaling triggered) ---
+user1-website   Deployment/user1-website   cpu: 111%/50%, memory: 34%/70%   1         5         1          117m
+Pods: user1-website-546d6d7846-22fxm (new, 10s), user1-website-546d6d7846-cm4df (new, 10s), user1-website-546d6d7846-zgztq (original)
+
+--- +55s into load (scaled to 3) ---
+user1-website   Deployment/user1-website   cpu: 116%/50%, memory: 36%/70%   1         5         3          118m
+
+--- Post-load, image-pull issue fixed, settled at max ---
+user1-website   Deployment/user1-website   cpu: 1%/50%, memory: 36%/70%   1         5         5          121m
+All 5 pods Running 1/1 across master/worker/node3 nodes.
+
+Load generator: 15 parallel curl loops against ClusterIP :80/load (2s CPU-burn endpoint per request, 2 gunicorn workers/pod) for 90s.

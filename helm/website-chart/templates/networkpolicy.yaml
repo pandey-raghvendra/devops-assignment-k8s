@@ -9,13 +9,13 @@ spec:
   policyTypes:
     - Ingress
   ingress:
-    # allow traffic from the ingress controller
+    # from the ingress controller
     - from:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: ingress-nginx
-    # allow traffic from pods within the same tenant namespace
+    # from pods in the same namespace
     - from:
         - podSelector: {}
-  # egress left open (DNS, Kafka broker, package installs, etc.) — tighten per environment if needed
+  # egress left open (dns, kafka, etc)
 {{- end }}

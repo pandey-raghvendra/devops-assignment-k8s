@@ -43,9 +43,7 @@ jobs:
 
   deploy:
     needs: build
-    # Self-hosted runner required: it needs direct network access to the
-    # cluster's kube-apiserver and to the standalone Kafka broker (both
-    # private to the demo host, not publicly reachable by GitHub-hosted runners).
+    # self-hosted: needs to reach the cluster apiserver and the kafka broker, both private
     runs-on: self-hosted
     strategy:
       matrix:
@@ -73,13 +71,11 @@ jobs:
 
       - name: Rollback on failure
         id: rollback
-        # Runs whenever an earlier step in this job failed — not just a
-        # rollout-status failure, since a `helm upgrade --wait` failure
-        # itself skips rollout_check entirely (its outcome is "skipped",
-        # never "failure"), which used to make this step never fire.
+        # fires on any failure above, not just rollout_check - a failed
+        # helm --wait skips rollout_check entirely so that alone isn't enough
         if: failure()
         run: |
-          echo "Deploy/rollout failed — rolling back ${{ matrix.tenant }}-website"
+          echo "Deploy/rollout failed, rolling back ${{ matrix.tenant }}-website"
           helm rollback ${{ matrix.tenant }}-website -n ${{ matrix.tenant }}
           kubectl rollout status deployment/${{ matrix.tenant }}-website \
             -n ${{ matrix.tenant }} --timeout=90s
@@ -95,12 +91,8 @@ jobs:
             --version ${{ needs.build.outputs.image_tag }}
 
       - name: Publish deployment event to Kafka (rollback)
-        # Only claim a rollback happened if `helm rollback` actually
-        # succeeded — not on every failure (e.g. a first-time install has
-        # no previous revision to roll back to, and should not report
-        # DeploymentRolledBack). `always()` is required here: a bare `if:`
-        # expression gets an implicit `&& success()` from GitHub Actions,
-        # which would always skip this once the job has already failed.
+        # needs always() or a bare `if:` gets an implicit success() and this
+        # never runs once the job's already failed
         if: always() && steps.rollback.outcome == 'success'
         run: |
           pip3 install -q kafka-python-ng

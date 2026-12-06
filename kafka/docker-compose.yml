@@ -1,7 +1,6 @@
 version: "3.8"
 
-# Single-node Kafka (KRaft mode, no Zookeeper needed) for local/demo use.
-# Exposes 9092 for in-cluster/app producers and 29092 for host-machine tools.
+# single-node kafka, KRaft mode so no zookeeper. 9092 for app producers, 29092 for host tools
 services:
   kafka:
     image: apache/kafka:3.7.0

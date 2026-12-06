@@ -1,18 +1,10 @@
-# Trimmed values for the kube-prometheus-stack Helm chart — sized for a
-# small demo cluster (e.g. multiple t3.micro/t3.small nodes), not production.
-#
-# Install:
-#   helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
-#   helm install monitoring prometheus-community/kube-prometheus-stack \
-#     -n monitoring --create-namespace -f k8s-infra/prometheus-values.yaml
+# sized down for a small t3.small-ish demo cluster, not production
+# install: helm install monitoring prometheus-community/kube-prometheus-stack -n monitoring --create-namespace -f k8s-infra/prometheus-values.yaml
 
 alertmanager:
   enabled: false
 
-# All non-daemonset monitoring components are pinned to the dedicated
-# monitoring node (label role=monitoring, taint dedicated=monitoring:NoSchedule)
-# so Prometheus/Grafana never compete with k3s control-plane or tenant pods
-# for CPU on the small app-serving nodes.
+# pin everything to the dedicated monitoring node so it doesn't eat CPU from the control plane / tenant pods
 _monitoringNodeSelector: &monitoringNodeSelector
   role: monitoring
 _monitoringTolerations: &monitoringTolerations
@@ -29,9 +21,7 @@ grafana:
     limits: { cpu: 300m, memory: 512Mi }
   nodeSelector: *monitoringNodeSelector
   tolerations: *monitoringTolerations
-  # This image's boot (apiserver GroupVersion registration, unified storage
-  # migrations) takes ~2.5-3min on small nodes — default probe timing kills
-  # it before it's ever ready. Give it real headroom.
+  # cold boot takes ~2.5-3min on these small nodes, default probe timing kills it first
   livenessProbe:
     httpGet: { path: /healthz, port: 3000 }
     initialDelaySeconds: 180

@@ -224,6 +224,30 @@ nodeSelector: { role: monitoring }
 tolerations: [{ key: dedicated, operator: Equal, value: monitoring, effect: NoSchedule }]
 ```
 
+## Issues faced & fixes
+
+Real problems hit while building this, kept here instead of swept under the rug:
+
+| Issue | Root cause | Fix |
+|---|---|---|
+| Master node went totally unresponsive (SSH + apiserver both dead) | `t3.medium`→really `t3.small`-class CPU credit balance hit 0 (burstable instance throttled to baseline); AWS health checks showed fully healthy, so it looked like a phantom hang | Resized instance to `t3.medium` (stop → modify-instance-attribute → start). Reboot alone did *not* fix it — credits don't regenerate on reboot |
+| Grafana/Prometheus pods kept landing on the master/app nodes instead of the dedicated monitoring node | `nodeSelector`/taint applied, but the node's `role=monitoring` label hadn't actually been set (join-time `--node-label` didn't persist) | `kubectl label node <node> role=monitoring` explicitly; later moved monitoring to its own dedicated 4th node entirely |
+| A node went `NotReady` out of nowhere | kubelet stopped posting status; SSH itself timed out — genuine host-level freeze, not a k8s-layer issue | `aws ec2 reboot-instances` |
+| HPA wouldn't scale past 1 replica during the load test | Leftover `kubectl patch hpa --set maxReplicas=1` from an earlier resize operation was never reverted | `kubectl patch hpa ... -p '{"spec":{"maxReplicas":5}}'` — caught before the load test invalidated the whole demo |
+| New HPA-scaled replicas stuck in `ErrImagePull` on newer nodes | App image was only manually side-loaded (`ctr images import`) onto the original 2 nodes, not a registry — new nodes had no copy | Exported the image and imported it onto every node (`ctr -n k8s.io images export/import`); CI/CD pipeline publishing to GHCR made this a non-issue going forward |
+| CI/CD push to GHCR denied ("installation not allowed to Create organization package") | Default `GITHUB_TOKEN` has no package-write permission unless declared | Added `permissions: { packages: write }` to the workflow job |
+| CI/CD Kafka-publish step failed: `pip: command not found` | Runner host (Ubuntu on master) only has `python3`/`pip3`, no unversioned aliases | Changed workflow to call `pip3`/`python3` explicitly |
+| CI/CD Kafka-publish step failed: `NoBrokersAvailable` even though TCP connect worked | Kafka container had exited after a node reboot and never restarted — no `restart` policy in compose | Added `restart: unless-stopped` to the Kafka service |
+| Kafka produce still failed after that with `DNS lookup failed for kafka:9092` | `KAFKA_ADVERTISED_LISTENERS` defaults to the literal hostname `kafka` when `ADVERTISED_HOST` isn't set — only resolves inside the compose network | Persisted `ADVERTISED_HOST`/`EXTERNAL_HOST` in a `.env` file next to the compose file so it survives every future `docker compose up -d`, reboot included |
+| `user1`'s TLS cert stuck failing to issue for over an hour while `user2`/`user3` on the same new domain succeeded fine | cert-manager backs off re-attempting a failed ACME issuance for 1 hour, tracked on the `Certificate` object's own status (not the `CertificateRequest`/`Order`/`Secret`) | Deleted the `Certificate` object outright — ingress's `cluster-issuer` annotation recreated it fresh with a zero failure count, and it issued immediately |
+| Self-hosted runner refused to register: "runner version is out of date" | Used an older cached runner release (v2.321.0) against GitHub's current minimum (v2.329.0+) | Installed the latest release instead (resolved via `gh api repos/actions/runner/releases/latest`) |
+| Runner jobs couldn't run `kubectl` against the cluster | Runner service runs as `ubuntu`, not root — `/etc/rancher/k3s/k3s.yaml` is root-owned, 600 perms; and k3s's bundled `kubectl` ignores `~/.kube/config` unless `KUBECONFIG` is explicitly set | Copied kubeconfig to `~/.kube/config` (chowned to `ubuntu`), and added `KUBECONFIG=...` to the runner's own `.env` (which the runner service injects into every job) |
+| Grafana login hung forever, never erroring | SQLite-backed internal storage hit `database is locked (SQLITE_BUSY)` under IO contention | Restarted the deployment — surfaced the next issue below |
+| New Grafana pod restarted in a loop, exit code 137 | Genuine OOMKill (not a probe timeout) — memory limit too tight for its ~3min cold-boot | Bumped Grafana's memory limit 256Mi → 512Mi |
+| Grafana pod took 2.5–3 minutes to become ready, repeatedly killed by default probes first | Image does apiserver GroupVersion registration + storage migrations on every boot — default liveness/readiness timing assumes a near-instant start | Custom `initialDelaySeconds`/`failureThreshold` overrides on both probes |
+| `kubectl port-forward` tunnels kept failing with "address already in use" | Stale port-forward processes (local and on master) never cleaned up from earlier attempts | `pkill` the local process, `fuser -k 3000/tcp` on the remote side, before re-establishing |
+| Reusing the first public GitHub repo's commit history for a clean handoff repo | Early commits carried a Claude co-author trailer the user didn't want attributed | Re-initialized as a single fresh commit authored only by the human maintainer, pushed to a new repo; old repo made private |
+
 ## Teardown
 
 Everything here is disposable EC2 infrastructure — no reason to keep it

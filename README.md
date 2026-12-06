@@ -10,8 +10,11 @@ pipeline (`WebsiteCreated` on pod start, `DeploymentSucceeded`/
 Runs on a self-managed k3s cluster on 4 AWS EC2 instances, not managed
 EKS/AKS/GKE and not minikube.
 
-Live demo while the infra is up: https://user1.3.95.157.224.nip.io/,
-`user2.*`, `user3.*`.
+Infra's been torn down after capturing proof (see Teardown below) to avoid
+ongoing AWS cost - the URLs above won't resolve anymore. A short recording
+of it live is at [`proof/live-demo.mp4`](proof/live-demo.mp4): all 3
+tenants responding over HTTPS, a green CI/CD run, and Grafana showing real
+node/pod data.
 
 ## What's here / proof
 

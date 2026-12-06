@@ -3,7 +3,7 @@ tenant: user1
 namespace: user1
 
 image:
-  repository: ghcr.io/REPLACE_ME/website-app
+  repository: ghcr.io/pandey-raghvendra/devops-assignment-k8s/website-app
   tag: latest
   pullPolicy: IfNotPresent
 

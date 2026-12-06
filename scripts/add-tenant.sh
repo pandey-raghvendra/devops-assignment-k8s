@@ -11,9 +11,11 @@ set -euo pipefail
 
 TENANT="${1:?usage: add-tenant.sh <tenant> <domain>}"
 DOMAIN="${2:?usage: add-tenant.sh <tenant> <domain>}"
-IMAGE_REPO="${IMAGE_REPO:-ghcr.io/REPLACE_ME/website-app}"
+IMAGE_REPO="${IMAGE_REPO:-ghcr.io/pandey-raghvendra/devops-assignment-k8s/website-app}"
 IMAGE_TAG="${IMAGE_TAG:-latest}"
-KAFKA_BROKER="${KAFKA_BROKER:-localhost:9092}"
+# No sane default for a pod-reachable broker — require it explicitly rather
+# than silently defaulting to a localhost address that only works outside k8s.
+KAFKA_BROKER="${KAFKA_BROKER:?set KAFKA_BROKER, e.g. 172.31.80.88:9092 (node3's private IP)}"
 
 VALUES_FILE="helm/values-${TENANT}.yaml"
 

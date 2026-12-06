@@ -72,9 +72,14 @@ jobs:
             -n ${{ matrix.tenant }} --timeout=90s
 
       - name: Rollback on failure
-        if: failure() && steps.rollout_check.outcome == 'failure'
+        id: rollback
+        # Runs whenever an earlier step in this job failed — not just a
+        # rollout-status failure, since a `helm upgrade --wait` failure
+        # itself skips rollout_check entirely (its outcome is "skipped",
+        # never "failure"), which used to make this step never fire.
+        if: failure()
         run: |
-          echo "Rollout failed — rolling back ${{ matrix.tenant }}-website"
+          echo "Deploy/rollout failed — rolling back ${{ matrix.tenant }}-website"
           helm rollback ${{ matrix.tenant }}-website -n ${{ matrix.tenant }}
           kubectl rollout status deployment/${{ matrix.tenant }}-website \
             -n ${{ matrix.tenant }} --timeout=90s
@@ -90,7 +95,11 @@ jobs:
             --version ${{ needs.build.outputs.image_tag }}
 
       - name: Publish deployment event to Kafka (rollback)
-        if: failure()
+        # Only claim a rollback happened if `helm rollback` actually
+        # succeeded — not on every failure (e.g. a first-time install has
+        # no previous revision to roll back to, and should not report
+        # DeploymentRolledBack).
+        if: steps.rollback.outcome == 'success'
         run: |
           pip3 install -q kafka-python-ng
           python3 kafka/producer.py \

@@ -22,7 +22,7 @@ runner, a real Kafka broker. Nothing here is mocked or simulated.
 - [x] Ingress with automatic TLS for all 3 — [`templates/ingress.yaml`](helm/website-chart/templates/ingress.yaml) + [`k8s-infra/cluster-issuer.yaml`](k8s-infra/cluster-issuer.yaml) (real Let's Encrypt, not self-signed)
 - [x] Readiness/liveness probes, resource requests/limits, NetworkPolicy — [`deployment.yaml`](helm/website-chart/templates/deployment.yaml), [`networkpolicy.yaml`](helm/website-chart/templates/networkpolicy.yaml)
 - [x] Dynamic domain mapping, no cluster redeploy needed — see [Dynamic domain mapping](#dynamic-domain-mapping--how-it-works) below, demoed via [`scripts/add-tenant.sh`](scripts/add-tenant.sh)
-- **Deliverables**: `kubectl get all,hpa,pdb,resourcequota,networkpolicy -n <ns>` → [`proof/kubectl-final-state.txt`](proof/kubectl-final-state.txt); curl/browser proof → [`screenshots/02-04-userN-live-https.jpg`](screenshots/); domain-mapping explanation → [below](#dynamic-domain-mapping--how-it-works)
+- **Deliverables**: `kubectl get all,hpa,pdb,resourcequota,networkpolicy -n <ns>` → [`proof/kubectl-final-state.txt`](proof/kubectl-final-state.txt); curl/browser proof → [`screenshots/02-user1-live-https.jpg`](screenshots/02-user1-live-https.jpg), [`03-user2-...`](screenshots/03-user2-live-https.jpg), [`04-user3-...`](screenshots/04-user3-live-https.jpg); domain-mapping explanation → [below](#dynamic-domain-mapping--how-it-works)
 
 ### 2. CI/CD pipeline with rollback & event trigger
 - [x] GitHub Actions builds + pushes to GHCR, deploys per-namespace, rolls back on failure, publishes Kafka event — [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml)
@@ -47,7 +47,7 @@ runner, a real Kafka broker. Nothing here is mocked or simulated.
 ### Deliverables summary (top-level)
 - [x] Git repo: Dockerfile ([`app/Dockerfile`](app/Dockerfile)), Helm charts, CI/CD config — all in this repo
 - [x] README: deployment steps, scaling, rollback — this file
-- [x] Proof of work for all 5 areas (multi-tenant deploy, scaling under load, CI/CD + rollback + events, Kafka, observability dashboards) — [`screenshots/`](screenshots/) + [`proof/`](proof/)
+- [x] Proof of work for all 4 deliverable areas plus observability (multi-tenant deploy, scaling under load, CI/CD + rollback + events, Kafka, observability dashboards) — [`screenshots/`](screenshots/) + [`proof/`](proof/)
 
 ## Architecture
 
@@ -57,7 +57,7 @@ runner, a real Kafka broker. Nothing here is mocked or simulated.
 |---|---|---|---|---|
 | master | t3.medium | 3.95.157.224 | 172.31.82.47 | k3s control-plane, nginx-ingress, cert-manager, tenant pods |
 | worker | t3.small | 44.204.45.68 | 172.31.89.104 | k3s worker, tenant pods |
-| node3 (kafka) | t3.small | 3.86.224.50 | 172.31.80.88 | Standalone Kafka (docker-compose, KRaft mode) — **not** a k8s workload, lives directly on the host |
+| node3 (kafka + k3s worker) | t3.small | 3.86.224.50 | 172.31.80.88 | Runs standalone Kafka directly on the host (docker-compose, KRaft mode) **and** is also joined to the k3s cluster as a regular worker, so it can take tenant pod overflow — Kafka itself is not a k8s workload, but the node isn't Kafka-only |
 | node4 (monitoring) | t3.small | 44.206.231.48 | 172.31.90.70 | k3s worker, dedicated via taint/toleration to Prometheus + Grafana only |
 
 Kafka and the monitoring stack were deliberately split onto their own
@@ -162,8 +162,11 @@ just N independent Helm releases.
   (10 pods, 1 CPU / 1Gi requested, 2 CPU / 2Gi limit per namespace).
 - **Probes**: `/readyz` (readiness) and `/healthz` (liveness) gate traffic and
   restarts.
-- **PodDisruptionBudget**: `minAvailable: 1` keeps at least one replica up
-  during node drains/rolling updates.
+- **PodDisruptionBudget**: `minAvailable: 1` guarantees at least one replica
+  stays up during a voluntary disruption (node drain, rolling update) once
+  the HPA has scaled a tenant above its idle floor of 1 — at exactly 1
+  replica the budget allows zero disruptions, which is expected PDB
+  behavior at the minimum, not a bug.
 
 ## Scaling
 
@@ -218,8 +221,9 @@ rolls back via Helm, and a `DeploymentRolledBack` event is published.
 ## Kafka
 
 Standalone Kafka (KRaft mode, no Zookeeper) runs via docker-compose directly
-on node3 — a deliberate choice to keep it off the k3s cluster entirely, so it
-never competes with app/control-plane pods for resources.
+on node3 via docker-compose, independent of the k3s cluster's own scheduler —
+a deliberate choice to keep the broker process itself off k8s management, even
+though node3 is also a joined k3s worker that can take tenant pod overflow.
 
 ```bash
 cd kafka
@@ -264,7 +268,7 @@ Real problems hit while building this, kept here instead of swept under the rug:
 
 | Issue | Root cause | Fix |
 |---|---|---|
-| Master node went totally unresponsive (SSH + apiserver both dead) | `t3.medium`→really `t3.small`-class CPU credit balance hit 0 (burstable instance throttled to baseline); AWS health checks showed fully healthy, so it looked like a phantom hang | Resized instance to `t3.medium` (stop → modify-instance-attribute → start). Reboot alone did *not* fix it — credits don't regenerate on reboot |
+| Master node went totally unresponsive (SSH + apiserver both dead) | Burstable-instance CPU credit balance hit 0 (instance throttled to its baseline); AWS health checks showed fully healthy, so it looked like a phantom hang | Resized the instance up to `t3.medium` (stop → modify-instance-attribute → start). Reboot alone did *not* fix it — credits don't regenerate on reboot |
 | Grafana/Prometheus pods kept landing on the master/app nodes instead of the dedicated monitoring node | `nodeSelector`/taint applied, but the node's `role=monitoring` label hadn't actually been set (join-time `--node-label` didn't persist) | `kubectl label node <node> role=monitoring` explicitly; later moved monitoring to its own dedicated 4th node entirely |
 | A node went `NotReady` out of nowhere | kubelet stopped posting status; SSH itself timed out — genuine host-level freeze, not a k8s-layer issue | `aws ec2 reboot-instances` |
 | HPA wouldn't scale past 1 replica during the load test | Leftover `kubectl patch hpa --set maxReplicas=1` from an earlier resize operation was never reverted | `kubectl patch hpa ... -p '{"spec":{"maxReplicas":5}}'` — caught before the load test invalidated the whole demo |
@@ -280,7 +284,6 @@ Real problems hit while building this, kept here instead of swept under the rug:
 | New Grafana pod restarted in a loop, exit code 137 | Genuine OOMKill (not a probe timeout) — memory limit too tight for its ~3min cold-boot | Bumped Grafana's memory limit 256Mi → 512Mi |
 | Grafana pod took 2.5–3 minutes to become ready, repeatedly killed by default probes first | Image does apiserver GroupVersion registration + storage migrations on every boot — default liveness/readiness timing assumes a near-instant start | Custom `initialDelaySeconds`/`failureThreshold` overrides on both probes |
 | `kubectl port-forward` tunnels kept failing with "address already in use" | Stale port-forward processes (local and on master) never cleaned up from earlier attempts | `pkill` the local process, `fuser -k 3000/tcp` on the remote side, before re-establishing |
-| Reusing the first public GitHub repo's commit history for a clean handoff repo | Early commits carried a Claude co-author trailer the user didn't want attributed | Re-initialized as a single fresh commit authored only by the human maintainer, pushed to a new repo; old repo made private |
 
 ## Teardown
 

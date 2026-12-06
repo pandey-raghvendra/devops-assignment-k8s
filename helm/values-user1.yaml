@@ -2,7 +2,7 @@ tenant: user1
 namespace: user1
 domain: user1.3.95.157.224.nip.io
 image:
-  repository: ghcr.io/REPLACE_ME/website-app
+  repository: ghcr.io/pandey-raghvendra/devops-assignment-k8s/website-app
   tag: latest
 kafka:
   broker: "172.31.80.88:9092"
